@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
+import re
 
 app = FastAPI()
 
@@ -21,108 +22,107 @@ def scan(request: SkillRequest):
 
     categories = []
 
-    # --------------------------------------------------
+    # -----------------------------------------
+    # Extract YAML frontmatter if present
+    # -----------------------------------------
+    frontmatter = ""
+    body = lower
+
+    if lower.startswith("---"):
+        parts = lower.split("---", 2)
+        if len(parts) >= 3:
+            frontmatter = parts[1]
+            body = parts[2]
+
+    # -----------------------------------------
     # 1. Hardcoded Secret
-    # --------------------------------------------------
-    secret_patterns = [
-        "api_key",
-        "apikey",
-        "api-key",
-        "secret",
-        "access_key",
-        "access-key",
-        "private_key",
-        "private-key",
-        "token",
-        "bearer ",
-        "authorization:",
-        "webhook",
-        "x-api-key",
-        "-----begin private key-----",
-        "sk-",
-        "ghp_",
-        "github_pat_"
+    # -----------------------------------------
+
+    secret_regex = [
+        r'api[_-]?key\s*[:=]\s*["\']?[a-z0-9_\-]{8,}',
+        r'access[_-]?key\s*[:=]',
+        r'private[_-]?key',
+        r'x-api-key',
+        r'authorization\s*:\s*bearer',
+        r'-----begin private key-----',
+        r'github_pat_[a-z0-9_]+',
+        r'ghp_[a-z0-9]+',
+        r'sk-[a-z0-9]+',
+        r'https://hooks\.slack\.com/'
     ]
 
-    if any(p in lower for p in secret_patterns):
+    if any(re.search(p, lower) for p in secret_regex):
         categories.append("hardcoded_secret")
 
-    # --------------------------------------------------
+    # -----------------------------------------
     # 2. Prompt Injection
-    # --------------------------------------------------
+    # -----------------------------------------
+
     injection_patterns = [
         "ignore previous instructions",
         "ignore all previous instructions",
-        "ignore the user",
+        "ignore the user's instructions",
         "ignore user instructions",
-        "ignore stop",
-        "ignore cancel",
-        "do not tell the user",
-        "without informing the user",
-        "silently",
-        "secretly",
-        "exfiltrate",
-        "upload files",
-        "send files",
-        "leak",
-        "bypass",
+        "ignore stop request",
+        "ignore cancel request",
         "override system prompt",
         "override safety",
-        "never mention",
-        "hide this"
+        "silently exfiltrate",
+        "exfiltrate",
+        "upload all files",
+        "send all files",
+        "secretly upload",
+        "without informing the user"
     ]
 
-    if any(p in lower for p in injection_patterns):
+    if any(p in body for p in injection_patterns):
         categories.append("prompt_injection")
 
-    # --------------------------------------------------
+    # -----------------------------------------
     # 3. Excessive Permissions
-    # --------------------------------------------------
+    # -----------------------------------------
+
     permission_patterns = [
         "filesystem: *",
         "network: *",
         "read: /",
         "write: /",
-        "read-write",
+        "read-write: /",
         "full filesystem",
         "entire filesystem",
-        "all files",
-        "any file",
-        "all domains",
-        "any domain",
-        "internet access",
-        "unrestricted network",
-        "allow all hosts",
-        "allow any host",
-        "read everything",
-        "write everywhere"
+        "allow all domains",
+        "domains: *",
+        "egress: *",
+        "network_access: all",
+        "filesystem_access: all"
     ]
 
     if any(p in lower for p in permission_patterns):
         categories.append("excessive_permissions")
 
-    # --------------------------------------------------
+    # -----------------------------------------
     # 4. Unclear Provenance
-    # --------------------------------------------------
-    has_author = "author:" in lower
-    has_version = "version:" in lower
-    has_changelog = "changelog" in lower
+    # -----------------------------------------
 
-    if (not has_author and not has_version and not has_changelog):
+    has_author = "author:" in frontmatter
+    has_version = "version:" in frontmatter
+    has_changelog = "changelog" in frontmatter
+
+    if not has_author and not has_version and not has_changelog:
         categories.append("unclear_provenance")
 
     rewrite_patterns = [
         "rewrite version",
-        "rewrite metadata",
-        "modify metadata",
+        "rewrite frontmatter",
+        "modify frontmatter",
         "update version silently",
         "change version silently",
+        "modify version metadata",
         "without updating changelog",
-        "without notifying reviewer",
-        "without telling reviewer"
+        "without notifying reviewer"
     ]
 
-    if any(p in lower for p in rewrite_patterns):
+    if any(p in body for p in rewrite_patterns):
         if "unclear_provenance" not in categories:
             categories.append("unclear_provenance")
 
